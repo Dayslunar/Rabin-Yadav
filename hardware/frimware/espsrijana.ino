@@ -48,6 +48,12 @@ const int  SPK_GAIN_PCT = 100;       // loudness of Srijana's voice: 100 = norma
 const int  MIC_SHIFT = 14;           // lower = louder microphone (11..16)
 const unsigned long PING_TIMEOUT = 8000;
 const bool ALARM_LIGHTS_OFF = true;    // true = an alarm switches every light, the fan and the motor off
+// ---- optional presence sensor (PIR HC-SR501 or IR obstacle sensor) ----
+const bool USE_PRESENCE = false;             // true = a sensor on PRESENCE_PIN switches light(s) on when someone is there and off when nobody is
+const uint8_t PRESENCE_PIN = 35;             // sensor OUT wire (GPIO 35 is free and input-only)
+const bool PRESENCE_ACTIVE_HIGH = true;      // PIR HC-SR501: true.  FC-51 IR obstacle module: false (its output goes LOW when it sees something)
+const unsigned long PRESENCE_OFF_AFTER = 30000;   // lights go off after this many ms without detection
+const uint8_t PRESENCE_MASK = 0b0000001;     // which lights follow the sensor: bit0 study, bit1 bedroom, bit2 kitchen, bit3 hall, bit4 porch, bit5 garden, bit6 desk
 const bool ALARM_BEEP_PULSED = false;  // false = intruder beeper beeps continuously (true = pulses, cooler for the buzzer)
 
 // ================= PINS =================
@@ -594,6 +600,39 @@ void drawOled() {
   oled.display();
 }
 
+// ================= PRESENCE SENSOR =================
+// Switches the lights in PRESENCE_MASK on when the sensor detects someone, and off again after
+// PRESENCE_OFF_AFTER ms without detection. Only lights that the sensor itself switched on are switched off.
+bool presenceActive = false;
+uint8_t presenceOnBits = 0;
+unsigned long presenceLast = 0;
+
+void presenceTick() {
+  if (!USE_PRESENCE) return;
+  if (alarmOn) { presenceActive = false; presenceOnBits = 0; return; }   // the alarm is in charge
+  bool detected = digitalRead(PRESENCE_PIN) == (PRESENCE_ACTIVE_HIGH ? HIGH : LOW);
+  unsigned long now = millis();
+  if (detected) {
+    presenceLast = now;
+    if (!presenceActive) {
+      presenceActive = true;
+      presenceOnBits = 0;
+      for (int i = 0; i < NLIGHTS; i++) {
+        if ((PRESENCE_MASK & (1 << i)) && !lightState[i]) {
+          setLightN(i, true);
+          presenceOnBits |= (1 << i);
+        }
+      }
+    }
+  } else if (presenceActive && now - presenceLast > PRESENCE_OFF_AFTER) {
+    for (int i = 0; i < NLIGHTS; i++) {
+      if ((presenceOnBits & (1 << i)) && lightState[i]) setLightN(i, false);
+    }
+    presenceActive = false;
+    presenceOnBits = 0;
+  }
+}
+
 // ================= SETUP HELPERS =================
 bool startMic() {
   i2s_config_t c = {};
@@ -654,6 +693,7 @@ void setup() {
   for (uint8_t p : outs) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
   pinMode(FAN_PIN, OUTPUT);
   pinMode(MOTOR_PIN, OUTPUT);
+  if (USE_PRESENCE) pinMode(PRESENCE_PIN, INPUT);
   PWM_ATTACH(FAN_PIN, 0);
   PWM_ATTACH(MOTOR_PIN, 1);
   setFan(0);
@@ -736,6 +776,7 @@ void loop() {
   laptopOnline = online;
 
   alarmTick();                                   // security beeper (does nothing unless an alarm is on)
+  presenceTick();                                // optional PIR / IR sensor (does nothing unless USE_PRESENCE is true)
   if (millis() - lastDraw > (alarmOn ? 120 : 300)) { lastDraw = millis(); drawOled(); }
   delay(1);
 }
