@@ -44,6 +44,7 @@ import voice_id
 import esp_audio
 import esp_find
 import miniaudio
+import extras
 
 # The camera is optional. If OpenCV or camera.py is missing, everything else still works.
 try:
@@ -80,7 +81,8 @@ CAMERA_SOURCE = "laptop"  # "esp"    = ESP32-CAM only
                           # "auto"   = ESP32-CAM if it answers, otherwise the laptop webcam
 LAPTOP_CAMERA_INDEX = 0   # 0 = first webcam, 1 = second webcam (try 1 for an external USB camera)
 ESP_CAM_URL = f"http://{ESP_CAM_IP}/capture" if ESP_CAM_IP else ""
-FACE_LIGHT_ON = True      # turn the light on when a known face appears
+FACE_LIGHT_ON = True      # turn the study light on when a person appears in front of the camera
+FACE_LIGHT_OFF_AFTER = 20 # turn it off again when nobody has been in view for this many seconds (0 = never turn it off)
 USE_FACE_AS_SPEAKER = True  # if the voice is not recognised, use the face's name (match your enrolled voice names)
 AUTO_START_CAMERA = True  # start the camera (and download the face models the first time) when Srijana opens
 
@@ -210,7 +212,9 @@ SYSTEM = (
     "Only change a light, fan or device when the user clearly asks. Use the device \"all\" only when the user says all / every / everything. Never turn anything off by yourself. "
     "When explaining something shown to the camera you may use up to 4 short sentences. "
     "When a recognised speaker tells you something lasting about themselves or how they "
-    "want to be answered, save it with remember_fact."
+    "want to be answered, save it with remember_fact. "
+    "For current facts or news, use web_search. To send an email or Telegram message, call send_email or send_telegram, "
+    "read the draft back, and call confirm_send only after the user says yes."
 )
 
 # One language per reply, chosen from what the user spoke
@@ -284,6 +288,8 @@ TOOLS = [types.Tool(function_declarations=[
                     "delete their voice profile.",
      "parameters": {"type": "object", "properties": {"voice_too": {"type": "boolean"}}}},
 ])]
+
+TOOLS = TOOLS + extras.DECLARATIONS      # web search, Gmail, Telegram, WhatsApp
 
 # ================= BACKEND & TOOLS =================
 LED_STATES = {"Listening": "listening", "Recording...": "listening", "Thinking...": "thinking",
@@ -548,6 +554,36 @@ def check_unknown(names):
         threading.Thread(target=disarm_alarm, daemon=True).start()
 
 
+face_light = {"auto": False, "seen": time.time()}     # auto = the light was switched on by the camera
+
+
+def face_light_on():
+    """A person appeared: switch the light on (only remembered as 'automatic' if it was off before)."""
+    if light["on"] or alarm["on"]:
+        return
+    control_light("on")
+    if light["on"]:
+        face_light["auto"] = True
+
+
+def face_light_worker():
+    """Nobody in front of the camera for a while -> switch off the light that the camera switched on."""
+    while True:
+        time.sleep(1)
+        try:
+            if not light["on"]:
+                face_light["auto"] = False
+            if camera_running() and cam["names"]:
+                face_light["seen"] = time.time()
+            elif (FACE_LIGHT_OFF_AFTER > 0 and face_light["auto"] and light["on"] and not alarm["on"]
+                  and camera_running() and time.time() - face_light["seen"] >= FACE_LIGHT_OFF_AFTER):
+                face_light["auto"] = False
+                control_light("off")
+                ui.put(("System", "Nobody around: light switched off."))
+        except Exception as e:
+            print("face light error:", e, flush=True)
+
+
 def on_faces(names):
     # Called from the camera thread whenever the list of visible people changes
     old = set(cam["names"])
@@ -562,11 +598,13 @@ def on_faces(names):
             oled_text("Unknown face")
             if BEEP_ON_UNKNOWN:
                 beep(2, 100)
+            if FACE_LIGHT_ON and not armed["on"]:       # with security armed, an unknown person sets off the alarm instead
+                threading.Thread(target=face_light_on, daemon=True).start()
         else:
             ui.put(("System", f"Camera: I can see {n}."))
             oled_text(f"Hello {n}!")
             if FACE_LIGHT_ON:
-                threading.Thread(target=control_light, args=("on",), daemon=True).start()
+                threading.Thread(target=face_light_on, daemon=True).start()
 
 
 def on_cam_status(s):
@@ -905,6 +943,9 @@ def mastodon_trending():
 
 
 def run_tool(name, args, speaker=None):
+    r = extras.run(name, args, speaker)
+    if r is not None:
+        return r
     if name in ("remember_fact", "forget_me"):
         if not speaker:
             return "I don't recognise this voice, so nothing was changed. Add it with the Voices button."
@@ -1011,6 +1052,9 @@ def generate(cfg, history):
     raise last
 
 
+extras.generate = generate
+
+
 def model_turn(cfg, lang, history, speaker, turn):
     for _ in range(5):
         resp = generate(cfg, history)
@@ -1038,6 +1082,7 @@ def speaker_context(speaker):
 
 
 def ask(text, lang, speaker, turn):
+    extras.state["last_text"] = text
     # NEW fast path: "what is this?" + camera on -> a single Gemini call with the picture
     if SHOW.search(text) and camera_running():
         hist = histories.setdefault(speaker, [])
@@ -2224,6 +2269,7 @@ if AUTO_FIND_ESP:
     threading.Thread(target=esp_watchdog, daemon=True).start()
 threading.Thread(target=location_worker, daemon=True).start()
 threading.Thread(target=sys_worker, daemon=True).start()
+threading.Thread(target=face_light_worker, daemon=True).start()
 if FAST_ENGLISH_VOICE:
     threading.Thread(target=_tts_start, daemon=True).start()      # pre-warm the English voice
 threading.Thread(target=listen_loop, daemon=True).start()
