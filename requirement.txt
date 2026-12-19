@@ -1,0 +1,6 @@
+ESP32 Dev Module	1	Main controller
+OLED display, I2C, 0.96"	1	
+Active buzzer, 5V	1	
+Status LEDs	3	Listening, thinking, speaking
+1	Study light
+Bedroom and kitchen lights	2	LEDs, or a relay-driven bulb
