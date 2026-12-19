@@ -1,0 +1,113 @@
+Srijana: Project Documentation
+(this documentation with the help of AI)
+A bilingual (English / Nepali) voice assistant with a face-recognising camera, built on an ESP32, an ESP32-CAM and a laptop.
+1. Overview
+Srijana listens for the wake phrase "Hey Srijana" (or the Nepali equivalent), understands speech in English and Nepali, answers using Google Gemini, and speaks the reply. It can control lights and a fan, show its state with LEDs and an OLED display, recognise people by voice and by face, and explain objects shown to the camera. The laptop does the heavy processing; the ESP32 boards handle the physical hardware.
+2. Main features
+•Wake word and push-to-talk: say "Hey Srijana", or hold the talk button or the F2 key.
+•Bilingual: speech recognition and replies in English and Nepali, with an Auto / English / Nepali switch.
+•AI answers from Gemini with short, fast replies.
+•Voice recognition: identifies who is speaking and remembers facts about each person.
+•Face recognition: the camera recognises saved people; unknown faces can trigger a beep.
+•Visual explainer: the Explain button sends the camera picture and a question to Gemini in one call.
+•Home control: study, bedroom and kitchen lights, a PWM fan, and a beeper.
+•Information tools: time and date, weather, GPS location, YouTube search, Reddit and Mastodon.
+•Desktop interface with an animated orb, clock, weather card, stats and a chat history.
+3. System architecture
+Part	Role
+Laptop (Python)	Runs srijana.py: speech recognition, Gemini, text-to-speech, voice ID, face recognition and the user interface.
+Main ESP32	INMP441 microphone, MAX98357A speaker amplifier, OLED, GPS, LEDs, lights, beeper and fan. Serves a small web API.
+ESP32-CAM	Sends camera pictures to the laptop and switches its own light and fan.
+Wi-Fi network	Connects all three. The ESP32 microphone streams to the laptop on port 81 and the speaker receives audio on port 82.
+
+Typical flow: the ESP32 microphone streams audio to the laptop. The laptop detects the wake word, transcribes the speech, and identifies the speaker. Gemini writes the answer. The reply is spoken through the ESP32 speaker, and the LEDs and OLED show listening, thinking and speaking states.
+4. Hardware list
+•ESP32 development board (ESP32 Dev Module) and an ESP32-CAM (AI Thinker) with an FTDI programmer
+•INMP441 I2S microphone and MAX98357A I2S amplifier with a speaker
+•OLED display (I2C, address 0x3C) and a NEO-6M type GPS module
+•LEDs with 220 ohm resistors, an active buzzer, and logic-level MOSFETs or relay modules for lights and fans
+•A stable 5V supply (at least 2A for the ESP32-CAM) and a laptop with Windows
+5. Wiring summary
+Main ESP32
+Component	Connection
+INMP441 mic	SCK 32, WS 33, SD 34, L/R to GND, VDD 3.3V
+MAX98357A amplifier	BCLK 18, LRC 19, DIN 23, VIN 5V, GND
+OLED	SDA 21, SCL 22, VCC 3.3V
+GPS	GPS TX to GPIO 16, GPS RX to GPIO 17
+Status LEDs	Listening 25, Thinking 26, Speaking 27 (each with 220 ohm to GND)
+Lights	Study 13, Bedroom 14, Kitchen 15 (through a transistor or relay if needed)
+Beeper	GPIO 5
+Fan (PWM)	GPIO 4 through a MOSFET with a flyback diode
+
+ESP32-CAM
+Camera pins are built in. Light on GPIO 13, fan on GPIO 14, flash LED on GPIO 4 (built in). For uploading, connect GPIO 0 to GND, press reset, then remove the jumper. See the separate Wiring Guide for full tables and safety notes.
+6. Software files
+File	Purpose
+run_srijana.py	One-command launcher. Finds a compatible Python (3.11 to 3.13), installs missing packages and starts Srijana.
+srijana.py	Main program: interface, wake word, Gemini, speech, tools and device control.
+esp_audio.py	Connects to the ESP32 microphone (port 81) and plays audio on the ESP32 speaker (port 82).
+voice_id.py	Voice profiles: identifies the speaker and stores facts about each person in voices.json.
+camera.py	Face detection and recognition with OpenCV; keeps the latest picture for Gemini. Faces are stored in the faces folder.
+main_esp32_srijana.ino	Firmware for the main ESP32.
+esp32cam.ino	Firmware for the ESP32-CAM.
+7. Installation and first run
+1.Upload main_esp32_srijana.ino to the main ESP32 and esp32cam.ino to the ESP32-CAM. Set your Wi-Fi name and password in both sketches.
+2.Open the Serial Monitor on each board and note its IP address.
+3.Put all the Python files in one folder.
+4.Get a Gemini API key and set it as an environment variable (GEMINI_API_KEY or GOOGLE_API_KEY) so that the Gemini client can find it.
+5.Run the launcher. It installs missing packages and starts the program:
+python run_srijana.py
+6.Optional: python run_srijana.py --check only checks and installs, and --dry only lists what is missing.
+On first start the face models (about 40 MB) and the voice model (about 26 MB) download automatically. Nepali speech output needs an internet connection.
+8. Configuration (top of srijana.py)
+Setting	Meaning
+ESP_IP	IP address of the main ESP32. Empty means simulation mode.
+ESP_CAM_IP	IP address of the ESP32-CAM.
+MIC_SOURCE	esp, laptop or auto (ESP32 microphone first, laptop as backup).
+USE_ESP_SPEAKER	True to speak through the ESP32 speaker.
+CAMERA_SOURCE	esp, laptop or auto. LAPTOP_CAMERA_INDEX picks which webcam.
+AUTO_START_CAMERA	Start the camera when the program opens.
+FACE_LIGHT_ON	Turn the light on when a known face appears.
+BEEP_ON_UNKNOWN	Beep when an unsaved face is seen.
+USE_ESP_GPS / MANUAL_LOCATION	Use the GPS module, or force a fixed latitude and longitude.
+DEFAULT_CITY	Fallback city for weather (Pokhara).
+PTT_MAX_SECONDS	Longest push-to-talk recording (30 seconds).
+MAX_REPLY_TOKENS	Shorter limit gives faster answers (300).
+MODELS	List of Gemini models to try in order.
+9. Using Srijana
+•Say "Hey Srijana" followed by your request, or hold the Hold to talk button (or F2) and speak.
+•Type in the text box and press Enter or Send. Use the quick chips for common requests such as Light on, Time, Weather, Where am I, Who is here and Joke.
+•Mic ON/OFF mutes the wake word. Camera ON/OFF starts or stops the camera.
+•Add face: ask the person to look at the camera, press Add face and type their name. Only add people who agree.
+•Voices: type a name and press Record my voice so Srijana can recognise the speaker.
+•Explain: show an object to the camera and press Explain.
+•Stop (or the Esc key) interrupts Srijana while speaking.
+The status badge and the orb colour show the state: green listening, red recording, amber thinking, blue speaking, grey muted.
+10. ESP32 web API
+The main ESP32 answers simple HTTP requests, useful for testing in a browser:
+Address	Action
+/on, /off, /toggle	Study light
+/device	Control a named device (lights)
+/status, /ping	Status and connection check
+/state/listening, thinking, speaking, idle	Set the LED and OLED state
+/motor, /motor/on, /motor/off	Fan control
+/beep?n=2&ms=120, /tone?f=440&ms=300	Beeper and tones
+/gps, /mic, /record.wav, /text	GPS data, microphone level, recording, OLED text
+
+The ESP32-CAM provides the picture at /capture, which camera.py reads.
+11. Troubleshooting
+Problem	What to try
+"No module named ..."	Run python run_srijana.py so packages install into the same Python that runs Srijana.
+ESP32 shows offline	Check Wi-Fi, power and that ESP_IP matches the Serial Monitor address.
+Camera does not open	Check ESP_CAM_IP. In camera.py, CAM_URL must also match. With CAMERA_SOURCE set to auto, the laptop webcam is used as a backup.
+Camera boot loops or Wi-Fi drops	Use a 5V supply of at least 2A.
+pyaudio will not install	Run pip install pipwin, then pipwin install pyaudio.
+Strangers accepted by voice ID	Raise THRESHOLD in voice_id.py (default 0.50).
+Faces mismatched	Raise MATCH in camera.py (default 0.363).
+Board will not boot	Keep GPIO 0, 2, 12 and 15 free of pull-up or pull-down loads at power-up.
+12. Known notes and cautions
+•The two boards are set to different address ranges in the code (ESP_IP starts with 172.16 and ESP_CAM_IP with 192.168). Make sure both are on the same network and update the addresses to match.
+•The Wi-Fi password is stored in plain text in the sketches. Remove it before sharing the code.
+•Face and voice data stay on the laptop (the faces folder and voices.json). Only record people who agree, and keep these files private.
+•Never connect fans or mains-powered loads directly to GPIO pins. Use a MOSFET or relay.
+•Python 3.14 and newer are too new for some libraries. Use 3.11, 3.12 or 3.13.
